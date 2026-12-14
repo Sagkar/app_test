@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body>
+<button onclick="call('close')">Закрыть</button>
+<button onclick="call('relaunch')">Перезапуск</button>
+<script>
+  const log = (t) => document.body.insertAdjacentHTML('beforeend', '<pre>' + t + '</pre>');
+  const token = new URLSearchParams(location.hash.slice(1)).get('asgardia_launch_token');
+  log('token: ' + (token ? 'есть' : 'нет'));
+  const app = window.AsgardiaMiniApp;
+  log(app ? 'bridge: ' + app.version + ' ' + app.platform : 'bridge: нет');
+  const call = (name) => app[name]()
+    .then(r => log(name + ': ok ' + JSON.stringify(r)))
+    .catch(e => log(name + ': error ' + JSON.stringify(e)));
+  if (app) call('ready');
+</script>
+</body>
+</html>
