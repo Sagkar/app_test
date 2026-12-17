@@ -123,6 +123,7 @@
     background: var(--card);
     color: var(--black);
     box-shadow: 0 1px 0 rgba(255, 255, 255, .65), 0 2px 5px rgba(0, 0, 0, .35);
+    touch-action: none;
   }
 
   .card.face.red { color: var(--red); }
@@ -193,6 +194,24 @@
     box-shadow: 0 0 0 3px #ffd56a, 0 8px 12px rgba(0, 0, 0, .35);
     transform: translateY(-4px);
   }
+
+  .card.ghost { opacity: .28; }
+
+  .drop-ok { outline: 3px solid #ffe08a; outline-offset: 2px; }
+
+  .drag-layer {
+    position: fixed;
+    z-index: 30;
+    width: var(--w);
+    margin: 0;
+    pointer-events: none;
+  }
+
+  .drag-layer * { pointer-events: none; }
+
+  .drag-layer .card + .card { margin-top: -112%; }
+
+  body.dragging { cursor: grabbing; }
 
   .hinted { animation: pulse .55s ease-in-out 2; }
 
@@ -811,7 +830,147 @@
     paintStats();
   }
 
-  document.getElementById("board").addEventListener("click", function (event) {
+  let drag = null;
+  let suppressClick = false;
+
+  function dragSource(node) {
+    if (!node || state.won) return null;
+    if (node.dataset.zone === "waste") {
+      if (!state.waste.length) return null;
+      return { zone: "waste", cards: [state.waste[state.waste.length - 1]], node: node };
+    }
+    if (node.dataset.zone !== "tableau" || !node.hasAttribute("data-index")) return null;
+    const col = Number(node.dataset.col);
+    const index = Number(node.dataset.index);
+    if (!canSelect(col, index)) return null;
+    return { zone: "tableau", col: col, index: index, cards: state.tableau[col].slice(index), node: node };
+  }
+
+  function nodeAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    const zone = el.closest("[data-zone]");
+    if (zone) return zone;
+    const column = el.closest(".column");
+    return column ? column.querySelector("[data-zone]") : null;
+  }
+
+  function clearDropMark() {
+    document.querySelectorAll(".drop-ok").forEach(function (node) { node.classList.remove("drop-ok"); });
+  }
+
+  function markDrop(x, y) {
+    clearDropMark();
+    const node = nodeAt(x, y);
+    if (!node || !drag) return;
+    const zone = node.dataset.zone;
+    let ok = false;
+    if (zone === "foundation") ok = fitsFoundation(drag.cards, Number(node.dataset.index));
+    if (zone === "tableau") {
+      const col = Number(node.dataset.col);
+      ok = !(drag.zone === "tableau" && drag.col === col) && fitsTableau(drag.cards, col);
+    }
+    if (!ok) return;
+    const markNode = zone === "tableau" ? node.closest(".column") || node : node;
+    markNode.classList.add("drop-ok");
+  }
+
+  function lift(event) {
+    const rect = drag.node.getBoundingClientRect();
+    drag.ox = event.clientX - rect.left;
+    drag.oy = event.clientY - rect.top;
+    drag.active = true;
+    const layer = document.createElement("div");
+    layer.className = "drag-layer";
+    layer.style.setProperty("--w", rect.width + "px");
+    drag.cards.forEach(function (card) { layer.append(cardView(card, "")); });
+    document.body.append(layer);
+    drag.layer = layer;
+    let ghost = drag.node;
+    while (ghost) {
+      if (ghost.classList.contains("card")) ghost.classList.add("ghost");
+      ghost = ghost.nextElementSibling;
+    }
+    document.body.classList.add("dragging");
+    placeLayer(event.clientX, event.clientY);
+  }
+
+  function placeLayer(x, y) {
+    drag.layer.style.left = (x - drag.ox) + "px";
+    drag.layer.style.top = (y - drag.oy) + "px";
+  }
+
+  function endDrag() {
+    if (drag && drag.layer) drag.layer.remove();
+    clearDropMark();
+    document.querySelectorAll(".ghost").forEach(function (node) { node.classList.remove("ghost"); });
+    document.body.classList.remove("dragging");
+    drag = null;
+  }
+
+  function commitDrop(node) {
+    const zone = node.dataset.zone;
+    if (zone !== "foundation" && zone !== "tableau") return false;
+    selected = drag.zone === "waste"
+      ? { zone: "waste" }
+      : { zone: "tableau", col: drag.col, index: drag.index };
+    const ok = zone === "foundation"
+      ? moveToFoundation(Number(node.dataset.index))
+      : moveToTableau(Number(node.dataset.col));
+    if (!ok) selected = null;
+    return ok;
+  }
+
+  const board = document.getElementById("board");
+
+  board.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0) return;
+    const source = dragSource(event.target.closest("[data-zone]"));
+    if (!source) return;
+    drag = source;
+    drag.id = event.pointerId;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.active = false;
+    board.setPointerCapture(event.pointerId);
+  });
+
+  board.addEventListener("pointermove", function (event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.active && dx * dx + dy * dy < 36) return;
+    if (!drag.active) lift(event);
+    event.preventDefault();
+    placeLayer(event.clientX, event.clientY);
+    markDrop(event.clientX, event.clientY);
+  });
+
+  board.addEventListener("pointerup", function (event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    if (!drag.active) {
+      drag = null;
+      return;
+    }
+    suppressClick = true;
+    const node = nodeAt(event.clientX, event.clientY);
+    const ok = node && commitDrop(node);
+    endDrag();
+    if (!ok) render();
+  });
+
+  board.addEventListener("pointercancel", function (event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    if (drag.active) suppressClick = true;
+    endDrag();
+    render();
+  });
+
+  board.addEventListener("click", function (event) {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
     const node = event.target.closest("[data-zone]");
     if (!node) return;
     const col = node.hasAttribute("data-col") ? Number(node.dataset.col) : null;
