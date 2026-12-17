@@ -124,7 +124,10 @@
     color: var(--black);
     box-shadow: 0 1px 0 rgba(255, 255, 255, .65), 0 2px 5px rgba(0, 0, 0, .35);
     touch-action: none;
+    cursor: grab;
   }
+
+  .card.face * { touch-action: none; }
 
   .card.face.red { color: var(--red); }
 
@@ -847,7 +850,10 @@
   }
 
   function nodeAt(x, y) {
+    const layer = drag && drag.layer;
+    if (layer) layer.style.visibility = "hidden";
     const el = document.elementFromPoint(x, y);
+    if (layer) layer.style.visibility = "";
     if (!el) return null;
     const zone = el.closest("[data-zone]");
     if (zone) return zone;
@@ -923,48 +929,90 @@
 
   const board = document.getElementById("board");
 
-  board.addEventListener("pointerdown", function (event) {
-    if (event.button !== 0) return;
+  function watchDrag() {
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }
+
+  function unwatchDrag() {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+  }
+
+  function beginDrag(event) {
     const source = dragSource(event.target.closest("[data-zone]"));
-    if (!source) return;
+    if (!source) return false;
     drag = source;
-    drag.id = event.pointerId;
     drag.x = event.clientX;
     drag.y = event.clientY;
     drag.active = false;
-    board.setPointerCapture(event.pointerId);
-  });
+    drag.done = false;
+    drag.gotPointerMove = false;
+    watchDrag();
+    return true;
+  }
 
-  board.addEventListener("pointermove", function (event) {
-    if (!drag || event.pointerId !== drag.id) return;
+  function follow(event) {
+    if (!drag || drag.done) return;
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
-    if (!drag.active && dx * dx + dy * dy < 36) return;
+    if (!drag.active && dx * dx + dy * dy < 16) return;
     if (!drag.active) lift(event);
-    event.preventDefault();
+    if (event.cancelable) event.preventDefault();
     placeLayer(event.clientX, event.clientY);
     markDrop(event.clientX, event.clientY);
-  });
+  }
 
-  board.addEventListener("pointerup", function (event) {
-    if (!drag || event.pointerId !== drag.id) return;
+  function release(event, cancel) {
+    if (!drag || drag.done) return;
+    drag.done = true;
+    unwatchDrag();
     if (!drag.active) {
       drag = null;
       return;
     }
     suppressClick = true;
-    const node = nodeAt(event.clientX, event.clientY);
+    const node = cancel ? null : nodeAt(event.clientX, event.clientY);
     const ok = node && commitDrop(node);
     endDrag();
     if (!ok) render();
+  }
+
+  function onPointerMove(event) {
+    if (!drag) return;
+    drag.gotPointerMove = true;
+    follow(event);
+  }
+
+  function onMouseMove(event) {
+    if (!drag || drag.gotPointerMove) return;
+    follow(event);
+  }
+
+  function onPointerUp(event) { release(event, false); }
+  function onMouseUp(event) {
+    if (!drag || drag.gotPointerMove) return;
+    release(event, false);
+  }
+  function onPointerCancel(event) { release(event, true); }
+
+  board.addEventListener("pointerdown", function (event) {
+    if (event.button > 0) return;
+    beginDrag(event);
   });
 
-  board.addEventListener("pointercancel", function (event) {
-    if (!drag || event.pointerId !== drag.id) return;
-    if (drag.active) suppressClick = true;
-    endDrag();
-    render();
+  board.addEventListener("mousedown", function (event) {
+    if (drag || event.button !== 0) return;
+    beginDrag(event);
   });
+
+  board.addEventListener("dragstart", function (event) { event.preventDefault(); });
 
   board.addEventListener("click", function (event) {
     if (suppressClick) {
